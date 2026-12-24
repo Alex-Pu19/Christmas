@@ -1,5 +1,4 @@
-name: Build Christmas Tree Android APK (Offline)
-
+name: Build Christmas Tree Android APK
 on:
   workflow_dispatch:
 
@@ -9,7 +8,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,208 +15,43 @@ jobs:
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
           java-version: '17'
+          distribution: 'temurin'
 
       - name: Install Android SDK
-        run: |
-          set -e
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          cd /tmp
-          curl -L -o cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-          unzip -q cmdline-tools.zip
-          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
-          mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
-          cd -
-
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools,platforms;android-34,build-tools;34.0.0"
 
       - name: Build offline Android project
         run: |
           set -e
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-
-          mkdir -p app/src/main/java/com/alexpul9/christmastree
-          mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets/www
 
-          # 网页必须在仓库根目录（index.html）
-          cp -r ./* app/src/main/assets/www/
-          rm -rf app/src/main/assets/www/.github
-          rm -rf app/src/main/assets/www/app
+          # 遍历复制，排除 app、.github，防止自拷贝报错
+          for item in ./* ./.*; do
+            name="$(basename "$item")"
+            if [[ "$name" == "." || "$name" == ".." ]]; then
+              continue
+            fi
+            if [[ "$name" == "app" || "$name" == ".github" ]]; then
+              continue
+            fi
+            cp -r "$item" app/src/main/assets/www/
+          done
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "ChristmasTree"
-          include(":app")
-          EOF
+          # 校验主页文件是否存在
+          if [[ ! -f app/src/main/assets/www/index.html ]]; then
+            echo "ERROR: index.html missing in www folder"
+            ls -la
+            exit 1
+          fi
 
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.7.3' apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m
-          android.useAndroidX=true
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
-          android {
-              namespace 'com.alexpul9.christmastree'
-              compileSdk 35
-              defaultConfig {
-                  applicationId 'com.alexpul9.christmastree'
-                  minSdk 23
-                  targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          dependencies {
-              implementation 'androidx.appcompat:appcompat:1.7.0'
-              implementation 'androidx.webkit:webkit:1.12.1'
-          }
-          EOF
-
-          cat > app/src/main/res/values/strings.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="app_name">圣诞树</string>
-          </resources>
-          EOF
-
-          cat > app/src/main/res/values/styles.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="Theme.ChristmasTree" parent="Theme.AppCompat.NoActionBar">
-                  <item name="android:windowFullscreen">true</item>
-                  <item name="android:windowNoTitle">true</item>
-              </style>
-          </resources>
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.CAMERA"/>
-              <uses-feature android:name="android.hardware.camera" android:required="false"/>
-              <application
-                  android:label="@string/app_name"
-                  android:hardwareAccelerated="true"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@style/Theme.ChristmasTree">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/alexpul9/christmastree/MainActivity.java <<'EOF'
-          package com.alexpul9.christmastree;
-
-          import android.Manifest;
-          import android.content.pm.PackageManager;
-          import android.os.Bundle;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-          import androidx.annotation.NonNull;
-          import androidx.appcompat.app.AppCompatActivity;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
-
-          public class MainActivity extends AppCompatActivity {
-              private static final int CAMERA_REQUEST = 1001;
-              private WebView webView;
-
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-
-                  webView = new WebView(this);
-                  setContentView(webView);
-
-                  WebSettings s = webView.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  s.setAllowFileAccess(true);
-                  s.setMediaPlaybackRequiresUserGesture(false);
-                  s.setSupportZoom(false);
-                  s.setBuiltInZoomControls(false);
-
-                  webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(@NonNull PermissionRequest request) {
-                          runOnUiThread(() -> request.grant(request.getResources()));
-                      }
-                  });
-
-                  webView.loadUrl("file:///android_asset/www/index.html");
-
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                          != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this,
-                              new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
-                  }
-              }
-
-              @Override
-              public void onBackPressed() {
-                  if (webView != null && webView.canGoBack()) {
-                      webView.goBack();
-                  } else {
-                      super.onBackPressed();
-                  }
-              }
-
-              @Override
-              protected void onDestroy() {
-                  if (webView != null) {
-                      webView.destroy();
-                      webView = null;
-                  }
-                  super.onDestroy();
-              }
-          }
-          EOF
-
-          gradle wrapper --gradle-version 8.9
-          ./gradlew --no-daemon assembleDebug
+          # 打包 release
+          ./gradlew assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChristmasAPK-Offline
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          name: christmas-apk
+          path: app/build/outputs/apk/release/app-release.apk
