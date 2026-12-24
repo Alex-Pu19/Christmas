@@ -144,9 +144,7 @@ jobs:
               }
           }
 
-          // 强制统一 Kotlin 标准库版本，避免：
-          // kotlin-stdlib:1.8.22
-          // kotlin-stdlib-jdk8:1.6.21
+          // 强制统一 Kotlin 标准库版本
           configurations.all {
               resolutionStrategy {
                   force 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
@@ -289,7 +287,7 @@ jobs:
                               } else {
                                   cameraRequest = request;
                                   ActivityCompat.requestPermissions(
-                                          this,
+                                          MainActivity.this,
                                           new String[]{Manifest.permission.CAMERA},
                                           CAMERA_REQUEST_CODE
                                   );
