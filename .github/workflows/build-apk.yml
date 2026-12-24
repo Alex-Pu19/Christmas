@@ -1,12 +1,15 @@
 name: Build Christmas Tree Android APK (Offline)
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,23 +20,40 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: |
+          set -e
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd /tmp
+          curl -L -o cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          unzip -q cmdline-tools.zip
+          rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+          mv cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          cd -
+
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build offline Android project
         run: |
           set -e
-          # Android 源码目录
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
           mkdir -p app/src/main/java/com/alexpul9/christmastree
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets/www
 
-          # 把仓库根目录所有网页资源复制到 assets/www（离线网页）
+          # 网页必须在仓库根目录（index.html）
           cp -r ./* app/src/main/assets/www/
-          # 删掉 yml 工作流目录，避免打包进网页里
           rm -rf app/src/main/assets/www/.github
+          rm -rf app/src/main/assets/www/app
 
-          # settings.gradle
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -46,7 +66,6 @@ jobs:
           include(":app")
           EOF
 
-          # 根 build.gradle
           cat > build.gradle <<'EOF'
           plugins {
               id 'com.android.application' version '8.7.3' apply false
@@ -58,7 +77,6 @@ jobs:
           android.useAndroidX=true
           EOF
 
-          # app/build.gradle
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
           android {
@@ -82,7 +100,6 @@ jobs:
           }
           EOF
 
-          # 字符串资源
           cat > app/src/main/res/values/strings.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
@@ -90,15 +107,27 @@ jobs:
           </resources>
           EOF
 
-          # Manifest：去掉 INTERNET，保留相机权限（手势识别要用）
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.ChristmasTree" parent="Theme.AppCompat.NoActionBar">
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowNoTitle">true</item>
+              </style>
+          </resources>
+          EOF
+
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.CAMERA"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>
               <application
                   android:label="@string/app_name"
-                  android:hardwareAccelerated="true">
+                  android:hardwareAccelerated="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/Theme.ChristmasTree">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -112,23 +141,30 @@ jobs:
           </manifest>
           EOF
 
-          # MainActivity 加载本地 assets/www/index.html
           cat > app/src/main/java/com/alexpul9/christmastree/MainActivity.java <<'EOF'
           package com.alexpul9.christmastree;
+
+          import android.Manifest;
+          import android.content.pm.PackageManager;
           import android.os.Bundle;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
+          import android.webkit.WebViewClient;
           import androidx.annotation.NonNull;
           import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
 
           public class MainActivity extends AppCompatActivity {
+              private static final int CAMERA_REQUEST = 1001;
               private WebView webView;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+
                   webView = new WebView(this);
                   setContentView(webView);
 
@@ -137,25 +173,52 @@ jobs:
                   s.setDomStorageEnabled(true);
                   s.setAllowFileAccess(true);
                   s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setSupportZoom(false);
+                  s.setBuiltInZoomControls(false);
 
-                  webView.setWebChromeClient(new WebChromeClient(){
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient() {
                       @Override
-                      public void onPermissionRequest(@NonNull PermissionRequest r){
-                          runOnUiThread(() -> r.grant(r.getResources()));
+                      public void onPermissionRequest(@NonNull PermissionRequest request) {
+                          runOnUiThread(() -> request.grant(request.getResources()));
                       }
                   });
-                  // 加载本地离线页面
+
                   webView.loadUrl("file:///android_asset/www/index.html");
+
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      ActivityCompat.requestPermissions(this,
+                              new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (webView != null) {
+                      webView.destroy();
+                      webView = null;
+                  }
+                  super.onDestroy();
               }
           }
           EOF
 
-          # 生成 gradle wrapper + 编译 debug 包
           gradle wrapper --gradle-version 8.9
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ChristmasAPK-Offline
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
