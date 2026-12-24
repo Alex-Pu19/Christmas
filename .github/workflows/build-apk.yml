@@ -50,16 +50,11 @@ jobs:
         run: |
           set -e
 
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-
-          # 创建工程目录
           mkdir -p app/src/main/java/com/christmaswebview
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets/www
 
-          # 复制网页文件，排除 Android 工程和 GitHub 配置
+          # 复制网页文件
           for item in ./* ./.*; do
             name="$(basename "$item")"
 
@@ -74,13 +69,9 @@ jobs:
             cp -r "$item" app/src/main/assets/www/
           done
 
-          # 检查入口文件
           if [ ! -f app/src/main/assets/www/index.html ]; then
             echo "::error::找不到 app/src/main/assets/www/index.html"
-            echo "当前仓库根目录内容："
             ls -la
-            echo
-            echo "如果 index.html 在 dist 文件夹中，需要修改复制路径。"
             exit 1
           fi
 
@@ -153,9 +144,19 @@ jobs:
               }
           }
 
+          // 强制统一 Kotlin 标准库版本，避免：
+          // kotlin-stdlib:1.8.22
+          // kotlin-stdlib-jdk8:1.6.21
+          configurations.all {
+              resolutionStrategy {
+                  force 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+                  force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.21'
+                  force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.21'
+              }
+          }
+
           dependencies {
               implementation 'androidx.appcompat:appcompat:1.7.0'
-              implementation 'androidx.webkit:webkit:1.12.1'
           }
           EOF
 
@@ -218,6 +219,7 @@ jobs:
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
@@ -226,13 +228,20 @@ jobs:
           import androidx.appcompat.app.AppCompatActivity;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
-          import androidx.webkit.WebViewAssetLoader;
+
+          import java.io.IOException;
+          import java.io.InputStream;
+          import java.net.URLConnection;
+          import java.util.HashMap;
+          import java.util.Map;
 
           public class MainActivity extends AppCompatActivity {
               private static final int CAMERA_REQUEST_CODE = 1001;
+              private static final String BASE_URL =
+                      "https://appassets.androidplatform.net/";
 
               private WebView webView;
-              private WebViewAssetLoader assetLoader;
+              private PermissionRequest cameraRequest;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
@@ -240,13 +249,6 @@ jobs:
 
                   webView = new WebView(this);
                   setContentView(webView);
-
-                  assetLoader = new WebViewAssetLoader.Builder()
-                          .addPathHandler(
-                                  "/assets/",
-                                  new WebViewAssetLoader.AssetsPathHandler(this)
-                          )
-                          .build();
 
                   WebSettings settings = webView.getSettings();
                   settings.setJavaScriptEnabled(true);
@@ -268,11 +270,11 @@ jobs:
                       }
 
                       @Override
-                      public android.webkit.WebResourceResponse shouldInterceptRequest(
+                      public WebResourceResponse shouldInterceptRequest(
                               @NonNull WebView view,
                               @NonNull WebResourceRequest request
                       ) {
-                          return assetLoader.handleRequest(request.getUrl());
+                          return loadAsset(request.getUrl().getPath());
                       }
                   });
 
@@ -296,9 +298,7 @@ jobs:
                       }
                   });
 
-                  webView.loadUrl(
-                          "https://appassets.androidplatform.net/assets/www/index.html"
-                  );
+                  webView.loadUrl(BASE_URL + "assets/www/index.html");
 
                   if (!hasCameraPermission()) {
                       ActivityCompat.requestPermissions(
@@ -309,7 +309,48 @@ jobs:
                   }
               }
 
-              private PermissionRequest cameraRequest;
+              private WebResourceResponse loadAsset(String path) {
+                  try {
+                      if (path == null || path.equals("/")) {
+                          path = "/assets/www/index.html";
+                      }
+
+                      if (path.startsWith("/assets/www/")) {
+                          path = path.substring("/assets/www/".length());
+                      } else if (path.startsWith("/")) {
+                          path = path.substring(1);
+                      }
+
+                      InputStream inputStream =
+                              getAssets().open("www/" + path);
+
+                      String mimeType = URLConnection.guessContentTypeFromName(path);
+                      if (mimeType == null) {
+                          mimeType = "application/octet-stream";
+                      }
+
+                      Map<String, String> headers = new HashMap<>();
+                      headers.put("Access-Control-Allow-Origin", "*");
+
+                      return new WebResourceResponse(
+                              mimeType,
+                              "UTF-8",
+                              200,
+                              "OK",
+                              headers,
+                              inputStream
+                      );
+                  } catch (IOException e) {
+                      return new WebResourceResponse(
+                              "text/plain",
+                              "UTF-8",
+                              404,
+                              "Not Found",
+                              null,
+                              null
+                      );
+                  }
+              }
 
               private boolean hasCameraPermission() {
                   return ContextCompat.checkSelfPermission(
